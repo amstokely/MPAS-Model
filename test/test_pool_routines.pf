@@ -1,0 +1,264 @@
+module test_pool_routines
+    use funit
+    use mpas_pool_routines
+    implicit none
+
+    type(mpas_pool_type), pointer :: pool => null()
+
+contains
+
+    @Before
+    subroutine setup()
+        call mpas_pool_create_pool(pool, poolSize=1)
+    end subroutine setup
+
+    @After
+    subroutine teardown()
+        if (associated(pool)) call mpas_pool_destroy_pool(pool)
+        nullify(pool)
+    end subroutine teardown
+
+    @Test
+    subroutine accepts_equal_length_keys()
+        call check_unique_members(['a', 'b', 'c'])
+    end subroutine accepts_equal_length_keys
+
+    @Test
+    subroutine accepts_prefix_keys()
+        call check_unique_members([character(len=11) :: 'temp', 'other', 'temperature'])
+    end subroutine accepts_prefix_keys
+
+    @Test
+    subroutine rejects_single_duplicate()
+        call check_duplicate(['a'], 'a')
+    end subroutine rejects_single_duplicate
+
+    @Test
+    subroutine rejects_first_duplicate()
+        call check_duplicate(['a', 'b'], 'a')
+    end subroutine rejects_first_duplicate
+
+    @Test
+    subroutine rejects_last_duplicate()
+        call check_duplicate(['a', 'b'], 'b')
+    end subroutine rejects_last_duplicate
+
+    @Test
+    subroutine rejects_middle_duplicate()
+        call check_duplicate(['a', 'b', 'c'], 'b')
+    end subroutine rejects_middle_duplicate
+
+    !> Verifies that member uniqueness is determined by both the key
+    !! and contents type, rather than the key alone.
+    @Test
+    subroutine test_pool_add_member_accepts_same_key_with_different_type()
+
+        integer, pointer :: dim
+
+        call mpas_pool_add_dimension(pool, 'a', 10)
+        call mpas_pool_add_config(pool, 'b', 20)
+
+        @assertTrue(add_config(pool, 'a', 30), message='Accepts config with existing dimension key')
+
+        call expect_config('a', 30)
+        if (anyExceptions()) return
+        call expect_config('b', 20)
+        if (anyExceptions()) return
+
+        call mpas_pool_get_dimension(pool, 'a', dim)
+
+        @assertAssociated(dim)
+        @assertEqual(10, dim)
+
+        @assertEqual(3, member_count(3))
+
+    end subroutine test_pool_add_member_accepts_same_key_with_different_type
+
+    !> Verifies that insertion, retrieval, and iteration behave
+    !! correctly when members occupy different hash buckets.
+    @Test
+    subroutine test_pool_add_member_accepts_members_across_buckets()
+
+        integer, parameter :: pool_size = 17
+        integer :: first_hash, second_hash, i
+        character(len=1) :: second_key
+        logical :: found
+
+        first_hash = 0
+        call pool_hash(first_hash, 'a')
+
+        found = .false.
+
+        do i = iachar('b'), iachar('z')
+
+            second_key = achar(i)
+
+            second_hash = 0
+            call pool_hash(second_hash, second_key)
+
+            if (mod(first_hash, pool_size) /= &
+                    mod(second_hash, pool_size)) then
+
+                found = .true.
+                exit
+            end if
+        end do
+
+        @assertTrue(found, message='Can arrange keys in different buckets')
+
+        ! Exercise the same observable insertion contract.
+        call teardown()
+        call mpas_pool_create_pool(pool, poolSize=pool_size)
+        call check_unique_members(['a', second_key])
+
+    end subroutine test_pool_add_member_accepts_members_across_buckets
+
+
+    !> Verifies that unique members are accepted, retain their values,
+    !! and are all included when iterating over the pool.
+    subroutine check_unique_members(keys)
+
+        character(len=*), intent(in) :: keys(:)
+
+        integer :: i
+
+        do i = 1, size(keys)
+            @assertTrue(add_config(pool, keys(i), i), message='Accepts unique member: '//trim(keys(i)))
+        end do
+
+        do i = 1, size(keys)
+            call expect_config(keys(i), i)
+            if (anyExceptions()) return
+        end do
+
+        @assertEqual(size(keys), member_count(size(keys)))
+
+    end subroutine check_unique_members
+
+    !> Verifies that duplicate insertion is rejected, existing members
+    !! and their values remain unchanged, and subsequent insertion of
+    !! a unique member succeeds.
+    subroutine check_duplicate(existing, duplicate)
+
+        character(len=*), intent(in) :: existing(:), duplicate
+
+        integer :: i
+        logical :: accepted
+
+        do i = 1, size(existing)
+            @assertTrue(add_config(pool, existing(i), i))
+        end do
+
+        accepted = add_config(pool, duplicate, 999)
+
+        @assertFalse(accepted, message='Rejects duplicate')
+
+        @assertEqual(size(existing), member_count(size(existing)))
+
+        ! Existing members must remain unchanged.
+        do i = 1, size(existing)
+            call expect_config(existing(i), i)
+            if (anyExceptions()) return
+        end do
+
+        ! The pool must remain usable after rejecting a duplicate.
+        @assertTrue(add_config(pool, 'recovery', 30), message='Accepts a subsequent unique member')
+
+        call expect_config('recovery', 30)
+        if (anyExceptions()) return
+        @assertEqual(size(existing) + 1, member_count(size(existing) + 1))
+
+    end subroutine check_duplicate
+    ! --------------------------------------------------
+    ! Test fixtures
+    ! --------------------------------------------------
+
+    !> Constructs an integer configuration member and attempts to
+    !! insert it using the mock logger instead of production logging.
+    logical function add_config(pool, key, value) result(accepted)
+
+        type(mpas_pool_type), intent(inout) :: pool
+        character(len=*), intent(in) :: key
+        integer, intent(in) :: value
+
+        type(mpas_pool_member_type), pointer :: member
+
+        ! Construct a valid member following mpas_pool_add_config_int.
+        allocate(member)
+
+        member % key = trim(key)
+        member % keyLen = len_trim(key)
+        member % contentsType = MPAS_POOL_CONFIG
+
+        allocate(member % data)
+
+        member % data % contentsType = MPAS_POOL_INTEGER
+        member % data % contentsDims = 0
+        member % data % contentsTimeLevs = 0
+
+        allocate(member % data % simple_int)
+        member % data % simple_int = value
+
+        accepted = pool_add_member(pool, key, member, &
+                logger_proc=mock_logger)
+
+        ! The pool takes ownership only on successful insertion.
+        if (.not. accepted) then
+            deallocate(member % data % simple_int)
+            deallocate(member % data)
+            deallocate(member)
+        end if
+
+    end function add_config
+
+    ! --------------------------------------------------
+    ! Behavioral assertions
+    ! --------------------------------------------------
+
+    !> Verifies that a configuration member is retrievable by its
+    !! key and contains the expected integer value.
+    subroutine expect_config(key, expected)
+
+        character(len=*), intent(in) :: key
+        integer, intent(in) :: expected
+
+        integer, pointer :: value
+
+        call mpas_pool_get_config(pool, key, value)
+
+        @assertAssociated(value, message='Config exists: '//trim(key))
+        @assertEqual(expected, value, message='Correct value: '//trim(key))
+
+    end subroutine expect_config
+
+    !> Count members, stopping at the first unexpected extra member.
+    integer function member_count(expected) result(count)
+
+        integer, intent(in) :: expected
+
+        type(mpas_pool_iterator_type) :: iterator
+
+        count = 0
+
+        call mpas_pool_begin_iteration(pool)
+
+        ! Stop once an unexpected extra member is found.
+        do while (count <= expected)
+
+            if (.not. mpas_pool_get_next_member(pool, iterator)) exit
+
+            count = count + 1
+
+        end do
+
+    end function member_count
+
+    !> Suppresses production logging so error conditions can be
+    !! tested without terminating the test program.
+    subroutine mock_logger(message)
+
+        character(len=*), intent(in) :: message
+
+    end subroutine mock_logger
+
+end module test_pool_routines

@@ -5659,59 +5659,70 @@ module mpas_pool_routines
    end subroutine mpas_pool_print_summary!}}}
 
 !!!!!!!!!! Private subroutines !!!!!!!!!!
+      logical function pool_add_member(inPool, key, newmem, logger_proc)!{{{
 
-   logical function pool_add_member(inPool, key, newmem)!{{{
+         implicit none
 
-      implicit none
+         type (mpas_pool_type), intent(inout) :: inPool
+         character (len=*), intent(in) :: key
+         type (mpas_pool_member_type), pointer :: newmem
+         procedure(pool_mesg), optional :: logger_proc
 
-      type (mpas_pool_type), intent(inout) :: inPool
-      character (len=*), intent(in) :: key
-      type (mpas_pool_member_type), pointer :: newmem
+         integer :: hash
+         type (mpas_pool_member_type), pointer :: ptr
+         procedure(pool_mesg), pointer :: logger
 
-      integer :: hash, oldLevel
-      type (mpas_pool_member_type), pointer :: ptr
+         if (present(logger_proc)) then
+            logger => logger_proc
+         else
+            logger => pool_mesg
+         end if
 
-      call pool_hash(hash, trim(newmem % key))
+         call pool_hash(hash, trim(newmem % key))
 
-      hash = mod(hash, inPool % size) + 1
+         hash = mod(hash, inPool % size) + 1
 
-      pool_add_member = .true.
+         pool_add_member = .true.
 
-      if (.not. associated(inPool % table(hash) % head)) then
-         inPool % table(hash) % head => newmem
-      else
-         ptr => inPool % table(hash) % head
-         do while (associated(ptr % next))
+         if (.not. associated(inPool % table(hash) % head)) then
+            inPool % table(hash) % head => newmem
+         else
+            ptr => inPool % table(hash) % head
 
-            if (ptr % contentsType == newmem % contentsType .and. &
-                ptr % keyLen == newmem % keyLen) then
-               if (ptr % key(1:ptr%keyLen) == newmem % key(1:newmem%keyLen)) then
-                  pool_add_member = .false.
-                  call mpas_pool_set_error_level(MPAS_POOL_FATAL)
-                  call pool_mesg('Error: Field '//trim(key)//' already exists in pool.')
-                  return
+            do
+               if (ptr % contentsType == newmem % contentsType .and. &
+                       ptr % keyLen == newmem % keyLen) then
+
+                  if (ptr % key(1:ptr%keyLen) == newmem % key(1:newmem%keyLen)) then
+
+                     pool_add_member = .false.
+                     call mpas_pool_set_error_level(MPAS_POOL_FATAL)
+                     call logger('Error: Field '//trim(key)//' already exists in pool.')
+
+                     return
+                  end if
                end if
-            end if
+               if (.not. associated(ptr % next)) exit
 
-            ptr => ptr % next
-         end do
-         ptr % next => newmem
-      end if
+               ptr => ptr % next
+            end do
 
-      !
-      ! Link the new member into the iteration list
-      !
-      if (.not. associated(inPool % iteration_head)) then
-         inPool % iteration_head => newmem
-         inPool % iteration_tail => newmem
-      else
-         newmem % iteration_prev => inPool % iteration_tail
-         inPool % iteration_tail => newmem
-         newmem % iteration_prev % iteration_next => newmem
-      end if
+            ptr % next => newmem
+         end if
 
-   end function pool_add_member!}}}
+         !
+         ! Link the new member into the iteration list
+         !
+         if (.not. associated(inPool % iteration_head)) then
+            inPool % iteration_head => newmem
+            inPool % iteration_tail => newmem
+         else
+            newmem % iteration_prev => inPool % iteration_tail
+            inPool % iteration_tail => newmem
+            newmem % iteration_prev % iteration_next => newmem
+         end if
 
+      end function pool_add_member!}}}
 
    function pool_get_member(inPool, key, memType)!{{{
 

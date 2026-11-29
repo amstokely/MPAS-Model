@@ -5,6 +5,8 @@ include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/Functions/MPAS_Functions.cmake)
 get_mpas_version(MPAS_VERSION)
 project(MPAS LANGUAGES C Fortran VERSION ${MPAS_VERSION} DESCRIPTION "MPAS - Model for Prediction Across Scales")
 
+enable_testing()
+
 list(INSERT CMAKE_MODULE_PATH 0 ${CMAKE_CURRENT_SOURCE_DIR}/cmake/Modules)
 set(CMAKE_DIRECTORY_LABELS ${PROJECT_NAME})
 include(GNUInstallDirs)
@@ -24,6 +26,7 @@ option(MPAS_OPENMP "Enable OpenMP" OFF)
 option(BUILD_SHARED_LIBS "Build shared libraries" ON)
 option(MPAS_USE_PIO "Build with PIO I/O library" OFF)
 option(MPAS_JEDI_IO "Reduced scalars var_array for MPAS-JEDI IO" OFF)
+option(MPAS_ENABLE_TESTING "Build MPAS unit test suite" OFF)
 
 message(STATUS "[OPTION] MPAS_CORES: ${MPAS_CORES}")
 message(STATUS "[OPTION] MPAS_DOUBLE_PRECISION: ${MPAS_DOUBLE_PRECISION}")
@@ -32,6 +35,7 @@ message(STATUS "[OPTION] MPAS_OPENMP: ${MPAS_OPENMP}")
 message(STATUS "[OPTION] BUILD_SHARED_LIBS: ${BUILD_SHARED_LIBS}")
 message(STATUS "[OPTION] MPAS_USE_PIO: ${MPAS_USE_PIO}")
 message(STATUS "[OPTION] MPAS_JEDI_IO: ${MPAS_JEDI_IO}")
+message(STATUS "[OPTION] MPAS_ENABLE_TESTING: ${MPAS_ENABLE_TESTING}")
 
 # Build product output locations
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin)
@@ -75,6 +79,12 @@ find_package(MPI REQUIRED COMPONENTS Fortran)
 #
 if(STOCHASTIC_PHYSICS)
     add_compile_definitions(MPAS_USE_MPI_F08)
+endif()
+# Enable CTest and register MPAS unit tests
+if(MPAS_ENABLE_TESTING)
+    enable_testing()
+    find_package(PFUNIT REQUIRED)
+    add_subdirectory(test)
 endif()
 #
 # When building stochastic_physics under the UFS, by default we use the
